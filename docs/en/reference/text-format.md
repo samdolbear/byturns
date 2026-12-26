@@ -21,6 +21,7 @@ Water the plants every 3 days
 | A line that starts with | Is |
 |---|---|
 | `# ` | A checklist. With a repeat it is a **routine**; without one it is a **recurring list**, whose items each have their own repeat |
+| `# … !procedure` | A **procedure**: steps that wait until something opens them |
 | `## ` | A section of that checklist |
 | `>` | A note for the item above. Use more than one for a longer note |
 | `//` | A comment, which is left out |
@@ -78,6 +79,24 @@ An item with no repeat follows its routine. In a recurring list it is a one-off:
 | `!remind-08:00` | Remind on the day at 08:00 |
 | `!remind-1d-19:00` | Remind the day before at 19:00, up to 30 days before |
 | `#tag` | A tag. The app keeps it, but doesn't show tags yet |
+
+### Opening a procedure
+
+`!opens` and a name, last on the line, makes an item open a procedure or a rotation:
+
+```
+# Morning every day 07:00
+Stretch !key !opens Stretching
+
+# Stretching !procedure
+Calves
+> Knee bent, 1 minute each side
+Hips
+```
+
+- The procedure can be in the same text, before or after the item, or in the app already. A rotation has to be in the app: it can't be written as text.
+- A step can have a note, tags, `!key` and a section. It has no repeat, time or reminder, as those belong to the item that opens it.
+- A procedure can have the same name as another checklist. `# Stretching !procedure` never changes a routine called Stretching.
 
 ### Names that look like repeats
 

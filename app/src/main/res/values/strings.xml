@@ -193,7 +193,6 @@
     <string name="outcome_open">Still open</string>
     <string name="skipped_or_paused">Skipped or paused</string>
     <string name="skip_this_time">Skip this time</string>
-    <string name="dont_skip">Don\'t skip</string>
     <string name="more_choices">More choices</string>
     <string name="skipped_note">Doesn\'t count as done or not done</string>
     <!-- "Done Fri 25 Dec at 07:42" -->
@@ -225,6 +224,7 @@
     <!-- "Routine · Every day at 07:00" -->
     <string name="routine_and_rule">Routine · %1$s</string>
     <string name="kind_procedure">Procedure</string>
+    <string name="kind_procedure_note">Steps that wait until you open them, such as cleaning a room. An item in another list can open it when it is due</string>
     <plurals name="item_count">
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
@@ -333,6 +333,75 @@
         <item>4th</item>
         <item>Last</item>
     </string-array>
+
+    <!-- Procedures and rotations -->
+    <string name="procedures">Procedures</string>
+    <string name="rotations">Rotations</string>
+    <plurals name="step_count">
+        <item quantity="one">%d step</item>
+        <item quantity="other">%d steps</item>
+    </plurals>
+    <!-- How many steps have an answer, such as "3 of 8 steps". The number of steps in all decides singular or plural. -->
+    <plurals name="steps_answered">
+        <item quantity="one">%1$d of %2$d step</item>
+        <item quantity="other">%1$d of %2$d steps</item>
+    </plurals>
+    <string name="a_step">Step</string>
+    <string name="new_step">New step</string>
+    <string name="procedure_empty">No steps yet. Add what to do, in order.</string>
+    <!-- Under a step\'s name in its history -->
+    <string name="step_of">Step in %1$s</string>
+    <string name="edit_opener">Edit when it\'s due</string>
+    <string name="start_again">Start again</string>
+    <string name="finish">Finish</string>
+    <plurals name="steps_left">
+        <item quantity="one">%d step isn\'t ticked</item>
+        <item quantity="other">%d steps aren\'t ticked</item>
+    </plurals>
+    <plurals name="finish_did">
+        <item quantity="one">I did it</item>
+        <item quantity="other">I did them</item>
+    </plurals>
+    <string name="finish_did_note">Saved as done</string>
+    <plurals name="finish_didnt">
+        <item quantity="one">I didn\'t do it</item>
+        <item quantity="other">I didn\'t do them</item>
+    </plurals>
+    <string name="finish_didnt_note">Saved as not done</string>
+    <plurals name="finish_couldnt">
+        <item quantity="one">I couldn\'t do it</item>
+        <item quantity="other">I couldn\'t do them</item>
+    </plurals>
+    <plurals name="finish_couldnt_note">
+        <item quantity="one">Skipped, so it doesn\'t count</item>
+        <item quantity="other">Skipped, so they don\'t count</item>
+    </plurals>
+    <string name="go_back">Go back</string>
+    <string name="finished_at">Finished %1$s at %2$s</string>
+    <string name="not_finished">%1$s. Not finished in time</string>
+    <string name="extra_time">Not due now. Ticks count as an extra time</string>
+    <string name="opens">Opens</string>
+    <string name="opens_nothing">Nothing</string>
+    <string name="opens_name">Opens %1$s</string>
+    <string name="rotation_named">%1$s (rotation)</string>
+    <string name="new_rotation">New rotation</string>
+    <string name="rotation_name">Rotation name</string>
+    <string name="rotation_note">Procedures that take turns, such as a different room each month.</string>
+    <string name="rename">Rename</string>
+    <!-- Whose turn it is, in a rotation -->
+    <string name="turn_now">Next: %1$s</string>
+    <string name="turn_note">Its turn ends when it is done or skipped. If it is missed, it stays next.</string>
+    <string name="open_steps">Open steps</string>
+    <string name="skip_turn">Skip this turn</string>
+    <string name="add_procedure">Add a procedure</string>
+    <string name="take_out">Take %1$s out</string>
+    <string name="last_done">Last done %1$s</string>
+    <string name="never_done">Not done yet</string>
+    <string name="rotation_empty_short">Nothing in it yet</string>
+    <string name="rotation_empty">Nothing in it yet. Add the procedures that take turns.</string>
+    <string name="rotation_no_procedures">Nothing in it yet. Make a procedure for each turn first, with + on Lists, then New checklist.</string>
+    <string name="bad_step_days">A step in a procedure has no day, time or reminder. Those go on the item that opens it.</string>
+    <string name="bad_no_procedure">There is no procedure or rotation called “%1$s”.</string>
 
     <!-- Settings -->
     <string name="dark_mode">Dark mode</string>

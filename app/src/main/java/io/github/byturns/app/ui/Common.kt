@@ -157,7 +157,7 @@ fun GroupHeader(
 @Composable
 fun ItemLine(
     row: ItemRow, about: About, onTick: () -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier,
-    onSkip: () -> Unit = {}, onHistory: (() -> Unit)? = null, handle: (@Composable () -> Unit)? = null,
+    onSetAside: (Outcome) -> Unit = {}, setAside: List<Outcome> = row.setAsideChoices, onEdit: (() -> Unit)? = null, onHistory: (() -> Unit)? = null, handle: (@Composable () -> Unit)? = null,
 ) {
     var showMenu by remember(row.item.id) { mutableStateOf(false) }
     var showNote by remember(row.item.id) { mutableStateOf(false) }
@@ -168,19 +168,20 @@ fun ItemLine(
             Column(
                 Modifier.weight(1f).combinedClickable(
                     enabled = handle == null, onClick = onOpen,
-                    onLongClickLabel = stringResource(R.string.more_choices), onLongClick = { showMenu = true }.takeIf { row.canSkip },
+                    onLongClickLabel = stringResource(R.string.more_choices), onLongClick = { showMenu = true }.takeIf { setAside.isNotEmpty() || onEdit != null },
                 ).padding(vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         row.item.text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge,
-                        color = if (row.isDone || !row.canTick) quiet else MaterialTheme.colorScheme.onSurface,
+                        color = if (row.isDone || row.isNotDone || !row.canTick) quiet else MaterialTheme.colorScheme.onSurface,
                         textDecoration = if (row.isDone) TextDecoration.LineThrough else null,
                     )
                     if (row.item.isKey) KeyTag()
                 }
                 DropdownMenu(showMenu, { showMenu = false }) {
-                    DropdownMenuItem({ Text(stringResource(if (row.isSkipped) R.string.dont_skip else R.string.skip_this_time)) }, { showMenu = false; onSkip() })
+                    for (outcome in setAside) DropdownMenuItem({ Text(stringResource(if (outcome == Outcome.SKIPPED) R.string.skip_this_time else outcome.label())) }, { showMenu = false; onSetAside(outcome) })
+                    if (onEdit != null) DropdownMenuItem({ Text(stringResource(R.string.edit_item)) }, { showMenu = false; onEdit() })
                 }
                 for (line in about.lines) {
                     val status = MaterialTheme.colorScheme.error.takeIf { row.overdue } ?: quiet
@@ -266,13 +267,27 @@ private fun TickBox(done: Boolean, enabled: Boolean, label: String, onTick: () -
     }
 }
 
-/** Ticks or unticks a row. */
-/** Skips an item this time, or takes that back. */
-fun AppViewModel.skip(row: ItemRow) {
-    val occurrence = row.occurrence?.takeIf { row.canSkip } ?: return
-    launch { store.mark(occurrence.id, if (row.isSkipped) Outcome.OPEN else Outcome.SKIPPED) }
+/** What pressing and holding offers: to skip it, to say it won't be done, or to take either back. */
+val ItemRow.setAsideChoices get() = if (canSetAside) listOf(Outcome.SKIPPED, Outcome.NOT_DONE, Outcome.OPEN) - occurrence!!.outcome else emptyList()
+
+fun AppViewModel.setAside(row: ItemRow, outcome: Outcome) {
+    val occurrence = row.occurrence?.takeIf { row.canSetAside } ?: return
+    launch { store.mark(occurrence.id, outcome) }
 }
 
+/** The name of an item that opens steps leads to them. Any other name opens the item to edit. */
+fun Navigator.openItem(row: ItemRow) = open(
+    when {
+        row.procedure != null && row.occurrence != null -> "run/${row.procedure.id}/${row.occurrence.id}"
+        row.item.opensRotationId != null -> "rotation/${row.item.opensRotationId}"
+        row.procedure != null -> "list/${row.procedure.id}"
+        else -> "editItem/${row.item.id}"
+    },
+)
+
+val ItemRow.opensSteps get() = procedure != null || item.opensRotationId != null
+
+/** Ticks or unticks a row. */
 fun AppViewModel.tick(row: ItemRow) {
     val occurrence = row.occurrence ?: return row.earlyDue?.let { due -> launch { store.markEarly(row.item.id, due) } } ?: Unit
     launch { store.mark(occurrence.id, if (row.isDone) Outcome.OPEN else Outcome.DONE) }

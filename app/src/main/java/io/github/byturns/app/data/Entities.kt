@@ -186,7 +186,7 @@ data class Occurrence(
     @ColumnInfo(name = "done_at") val doneAt: LocalDateTime? = null,
     /** True when the outcome was changed by hand after the period ended. */
     @ColumnInfo(name = "edited_later") val editedLater: Boolean = false,
-    /** For an item that opens a rotation: the procedure whose turn it was. */
+    /** For an item that opens a procedure or a rotation: the procedure it opened, or whose turn it was. */
     @ColumnInfo(name = "procedure_id") val procedureId: String? = null,
     @Embedded val state: RowState,
 ) {
@@ -197,6 +197,49 @@ data class Occurrence(
          */
         fun idFor(itemId: String, dueDate: LocalDate): String =
             UUID.nameUUIDFromBytes("$itemId/$dueDate".toByteArray(StandardCharsets.UTF_8)).toString()
+    }
+}
+
+/**
+ * One time a procedure was run. For an item that opens it, this goes with the item's occurrence and has the same ID and
+ * outcome. One opened from Lists has no occurrence, and lasts until the day ends.
+ */
+@Entity(
+    tableName = "runs",
+    foreignKeys = [
+        ForeignKey(Checklist::class, ["id"], ["procedure_id"]),
+        ForeignKey(Occurrence::class, ["id"], ["occurrence_id"]),
+    ],
+    indices = [Index("procedure_id"), Index("occurrence_id"), Index("outcome")],
+)
+data class Run(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "procedure_id") val procedureId: String,
+    @ColumnInfo(name = "occurrence_id") val occurrenceId: String? = null,
+    val day: LocalDate,
+    val outcome: Outcome = Outcome.OPEN,
+    /** Null while it is open, and for one whose time was up before it was finished. */
+    @ColumnInfo(name = "finished_at") val finishedAt: LocalDateTime? = null,
+    @Embedded val state: RowState,
+)
+
+/** What became of one step in one run. A step with no row, or an OPEN one, has no answer yet. */
+@Entity(
+    tableName = "run_steps",
+    foreignKeys = [ForeignKey(Run::class, ["id"], ["run_id"]), ForeignKey(Item::class, ["id"], ["item_id"])],
+    indices = [Index("run_id", "item_id", unique = true), Index("item_id")],
+)
+data class RunStep(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "run_id") val runId: String,
+    @ColumnInfo(name = "item_id") val itemId: String,
+    val outcome: Outcome,
+    @ColumnInfo(name = "done_at") val doneAt: LocalDateTime? = null,
+    @Embedded val state: RowState,
+) {
+    companion object {
+        /** Worked out, for the same reason as an occurrence's. */
+        fun idFor(runId: String, itemId: String): String = UUID.nameUUIDFromBytes("$runId/$itemId".toByteArray(StandardCharsets.UTF_8)).toString()
     }
 }
 

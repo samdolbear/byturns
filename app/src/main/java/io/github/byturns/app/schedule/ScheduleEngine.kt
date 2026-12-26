@@ -81,7 +81,7 @@ class ScheduleEngine(val settings: DaySettings = DaySettings()) {
      *
      * The app can't tell "missed" from "didn't use the app", so anything unticked when its period ends is not done.
      *
-     * @param turn for an item that opens a rotation, the procedure whose turn it is.
+     * @param turn the procedure the item opens. In a rotation, the one whose turn it is.
      * @return only the rows that are new or changed.
      */
     fun bringUpToDate(

@@ -35,6 +35,9 @@ object RotationQueue {
         }
     }
 
+    /** Who comes after the current turn. */
+    fun skip(entries: List<RotationEntry>, currentEntryId: String?): RotationEntry? = current(entries, currentEntryId)?.let { next(entries, it) }
+
     private fun next(entries: List<RotationEntry>, after: RotationEntry): RotationEntry? =
         entries.live().let { live -> live.firstOrNull { it.position > after.position } ?: live.firstOrNull() }
 

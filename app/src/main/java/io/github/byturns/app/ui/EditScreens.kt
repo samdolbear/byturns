@@ -150,7 +150,7 @@ fun EditItemScreen(itemId: String?, listId: String?, model: AppViewModel, nav: N
     if (itemId != null && old == null) return LaunchedEffect(Unit) { nav.back() }
 
     val newItemId = rememberSaveable { newId() }
-    var chosenList by rememberSaveable { mutableStateOf(old?.checklistId ?: listId ?: lists.firstOrNull()?.id) }
+    var chosenList by rememberSaveable { mutableStateOf(old?.checklistId ?: listId ?: lists.firstOrNull { !it.isProcedure }?.id) }
     val list = lists.find { it.id == chosenList } ?: return
     var text by rememberSaveable { mutableStateOf(old?.text.orEmpty()) }
     var sectionId by rememberSaveable { mutableStateOf(old?.sectionId) }
@@ -161,6 +161,9 @@ fun EditItemScreen(itemId: String?, listId: String?, model: AppViewModel, nav: N
     val schedule = rememberSaveable(list.isRoutine, saver = ScheduleForm.Saver) {
         ScheduleForm(old?.schedule ?: if (list.isRoutine) Schedule() else Schedule("FREQ=DAILY"), list.isRoutine)
     }
+    // "p/" or "r/", then the ID of the procedure or rotation it opens.
+    var opens by rememberSaveable { mutableStateOf(old?.opensProcedureId?.let { "p/$it" } ?: old?.opensRotationId?.let { "r/$it" }) }
+    val rotations = model.rotations.collectAsStateWithLifecycle().value.orEmpty()
     val sections by remember(list.id) { model.sections(list.id) }.collectAsStateWithLifecycle(null)
     val deleted = stringResource(R.string.deleted)
     var pasted by rememberSaveable { mutableStateOf<String?>(null) }
@@ -170,6 +173,7 @@ fun EditItemScreen(itemId: String?, listId: String?, model: AppViewModel, nav: N
         val item = base.copy(
             checklistId = list.id, sectionId = sectionId?.takeIf { id -> sections?.any { it.id == id } != false }, text = text.trim().ifEmpty { base.text }, note = note.trim(),
             isKey = isKey, keepUntilDone = keep, schedule = schedule.applyTo(base.schedule, list.isRoutine, today), reminder = reminder,
+            opensProcedureId = opens?.takeIf { it.startsWith("p/") }?.drop(2), opensRotationId = opens?.takeIf { it.startsWith("r/") }?.drop(2),
         )
         if (reminder.isSet && reminder != base.reminder) model.reminderQuestion.value = ReminderQuestion.NOTIFICATIONS
         model.launch { model.store.saveItem(item) }
@@ -185,21 +189,25 @@ fun EditItemScreen(itemId: String?, listId: String?, model: AppViewModel, nav: N
             // Several lines at once are a paste. Enter, one key at a time, isn't.
             if (old == null && it.length > text.length + 1 && it.lines().count(String::isNotBlank) > 1) pasted = it else text = it
         }
-        Choice(R.string.list, list.name, lists.filter { it.kind != ChecklistKind.PROCEDURE }.map { it.id to it.name }) { chosenList = it; sectionId = null }
+        Choice(R.string.list, list.name, lists.filter { it.isProcedure == list.isProcedure }.map { it.id to it.name }) { chosenList = it; sectionId = null }
         if (!sections.isNullOrEmpty()) {
             val none = stringResource(R.string.no_section)
             Choice(R.string.section, sections.orEmpty().find { it.id == sectionId }?.name ?: none, listOf(null to none) + sections.orEmpty().map { it.id to it.name }) { sectionId = it }
         }
-        RepeatFields(schedule, schedule.applyTo(old?.schedule ?: Schedule(), list.isRoutine, today), list.isRoutine, state) { keep = true }
-        TimeField(schedule)
+        // A step has no day of its own, so it has nothing to do with repeats, times and reminders.
+        val choices = listOf(null to stringResource(R.string.opens_nothing)) + lists.filter { it.isProcedure }.map { "p/${it.id}" to it.name } +
+            rotations.map { "r/${it.rotation.id}" to stringResource(R.string.rotation_named, it.rotation.name) }
+        if (!list.isProcedure && choices.size > 1) Choice(R.string.opens, choices.find { it.first == opens }?.second ?: choices.first().second, choices) { opens = it }
+        if (!list.isProcedure) RepeatFields(schedule, schedule.applyTo(old?.schedule ?: Schedule(), list.isRoutine, today), list.isRoutine, state) { keep = true }
+        if (!list.isProcedure) TimeField(schedule)
         // A routine's own time counts for the items that follow it.
-        ReminderField(reminder, schedule.time != null || (list.isRoutine && schedule.pattern.repeat == Repeat.WITH_ROUTINE && list.schedule.time != null)) { reminder = it }
+        if (!list.isProcedure) ReminderField(reminder, schedule.time != null || (list.isRoutine && schedule.pattern.repeat == Repeat.WITH_ROUTINE && list.schedule.time != null)) { reminder = it }
         if (old != null) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { save(); nav.renew(); nav.open("history/${old.id}") }.padding(vertical = 12.dp)) {
             Text(stringResource(R.string.history), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.history_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         SwitchRow(R.string.key_item_title, R.string.key_item_note, isKey) { isKey = it }
-        SwitchRow(R.string.keep_title, R.string.keep_note, keep) { keep = it }
+        if (!list.isProcedure) SwitchRow(R.string.keep_title, R.string.keep_note, keep) { keep = it }
         OutlinedTextField(
             note, { note = it }, Modifier.fillMaxWidth().padding(top = 8.dp), minLines = 2, label = { Text(stringResource(R.string.note)) },
             placeholder = { Text(stringResource(R.string.note_hint)) }, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
@@ -250,6 +258,7 @@ fun EditChecklistScreen(id: String, model: AppViewModel, nav: Navigator, undo: U
             FieldLabel(R.string.kind)
             RadioRow(stringResource(R.string.kind_routine), kind == ChecklistKind.ROUTINE, stringResource(R.string.kind_routine_note)) { kind = ChecklistKind.ROUTINE }
             RadioRow(stringResource(R.string.kind_recurring), kind == ChecklistKind.RECURRING, stringResource(R.string.kind_recurring_note)) { kind = ChecklistKind.RECURRING }
+            RadioRow(stringResource(R.string.kind_procedure), kind == ChecklistKind.PROCEDURE, stringResource(R.string.kind_procedure_note)) { kind = ChecklistKind.PROCEDURE }
         }
         if (kind == ChecklistKind.ROUTINE) {
             RepeatFields(schedule, schedule.applyTo(old?.schedule ?: Schedule(), false, today), null, state)

@@ -13,6 +13,8 @@ import io.github.byturns.app.data.HistoryKeeper
 import io.github.byturns.app.data.Item
 import io.github.byturns.app.data.Occurrence
 import io.github.byturns.app.data.Outcome
+import io.github.byturns.app.data.Rotation
+import io.github.byturns.app.data.Run
 import io.github.byturns.app.data.Section
 import io.github.byturns.app.text.ListContents
 import io.github.byturns.app.text.TextFormat
@@ -44,16 +46,27 @@ data class ItemRow(
     val lastTimes: List<Outcome> = emptyList(),
     /** Not due yet, but can be ticked already: the day it is due. */
     val earlyDue: LocalDate? = null,
+    /** The procedure it opens this time. In a rotation, the one whose turn it is. */
+    val procedure: Checklist? = null,
+    /** How many of its steps have an answer, out of how many. */
+    val answered: Int = 0,
+    val steps: Int = 0,
 ) {
     val isDone get() = occurrence?.outcome == Outcome.DONE
     val canTick get() = occurrence != null || earlyDue != null
     val isSkipped get() = occurrence?.outcome == Outcome.SKIPPED
-    val canSkip get() = occurrence?.outcome == Outcome.OPEN || isSkipped
+    val isNotDone get() = occurrence?.outcome == Outcome.NOT_DONE
+    /** Whether "Skip this time" and "Not done" can be chosen, or taken back. */
+    val canSetAside get() = occurrence?.outcome == Outcome.OPEN || isSkipped || isNotDone
 }
 
 data class SectionGroup(val section: Section?, val rows: List<ItemRow>)
 
-data class ChecklistState(val checklist: Checklist, val today: LocalDate, val groups: List<SectionGroup>) {
+/** @property run for a procedure, the run its rows belong to. @property opener the item it was opened from. */
+data class ChecklistState(
+    val checklist: Checklist, val today: LocalDate, val groups: List<SectionGroup>,
+    val run: Run? = null, val opener: Item? = null, val timeIsUp: Boolean = false, val next: Run? = null,
+) {
     val rows get() = groups.flatMap { it.rows }
     private val due get() = rows.filter { it.occurrence != null && it.occurrence.outcome != Outcome.PAUSED && it.occurrence.outcome != Outcome.SKIPPED }
     val total get() = due.size
@@ -92,20 +105,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun share(context: Context, lists: List<Checklist>) = launch {
         val now = day.value ?: return@launch
         val items = store.lists.items()
-        val contents = lists.map { list -> ListContents(list, store.lists.sections(list.id), items.filter { it.checklistId == list.id }) }
+        val names = store.lists.checklists().associate { it.id to it.name } + store.lists.rotations().associate { it.id to it.name }
+        val opens = items.mapNotNull { item -> names[item.opensProcedureId ?: item.opensRotationId]?.let { item.id to it } }.toMap()
+        val contents = lists.map { list -> ListContents(list, store.lists.sections(list.id), items.filter { it.checklistId == list.id }, opens) }
         shareText(context, TextFormat.write(contents, context.getString(R.string.text_comment), now.today, now.engine))
     }
 
     val today: StateFlow<TodayState?> = day.filterNotNull().flatMapLatest { day ->
-        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchToday(day.today, day.engine.dayStart(day.today))) { lists, items, rows ->
-            todayState(day, lists, items, rows)
+        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchToday(day.today, day.engine.dayStart(day.today)), store.runs.watchProgress()) { lists, items, rows, progress ->
+            todayState(day, lists, items, rows, progress.associate { it.runId to it.answered })
         }
     }.flowOn(Dispatchers.Default).shared()
 
     /** Worked out only while This week is on screen. */
     val week: StateFlow<WeekState?> = day.filterNotNull().flatMapLatest { day ->
-        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchToday(day.today, day.engine.dayStart(day.today))) { lists, items, rows ->
-            weekState(day, lists, items, rows, todayState(day, lists, items, rows))
+        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchToday(day.today, day.engine.dayStart(day.today)), store.runs.watchProgress()) { lists, items, rows, progress ->
+            weekState(day, lists, items, rows, todayState(day, lists, items, rows, progress.associate { it.runId to it.answered }))
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
@@ -145,19 +160,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checklist(id: String): Flow<ChecklistState?> = day.filterNotNull().flatMapLatest { day ->
-        combine(
-            store.lists.watchChecklists().map { all -> all.find { it.id == id } },
-            store.lists.watchSections(id),
-            store.lists.watchItems().map { all -> all.filter { it.checklistId == id } },
-            store.history.watchRecent(id),
-        ) { list, sections, items, recent -> list?.let { checklistState(day, it, sections, items, recent) } }
+        combine(store.lists.watchChecklists(), store.lists.watchSections(id), store.lists.watchItems(), store.history.watchRecent(id), store.runs.watchProgress()) { lists, sections, items, recent, progress ->
+            lists.find { it.id == id }?.let { checklistState(day, it, sections, items.filter { item -> item.checklistId == id }, recent, Opens(lists, items, progress.associate { p -> p.runId to p.answered })) }
+        }
     }.flowOn(Dispatchers.Default)
 
+    /** @param occurrenceId what it was opened from, or null if from Lists. */
+    fun procedure(id: String, occurrenceId: String?): Flow<ChecklistState?> = day.filterNotNull().flatMapLatest { day ->
+        combine(
+            combine(store.lists.watchChecklists(), store.lists.watchSections(id), store.lists.watchItems(), ::Triple),
+            store.runs.watchRuns(id), store.runs.watchSteps(id), store.runs.watchOccurrences(id),
+        ) { (lists, sections, items), runs, steps, occurrences -> lists.find { it.id == id }?.let { procedureState(day, it, sections, items, runs, steps, occurrences, occurrenceId) } }
+    }.flowOn(Dispatchers.Default)
+
+    val rotations: StateFlow<List<RotationState>?> = combine(
+        store.lists.watchRotations(), store.lists.watchEveryEntry(), store.lists.watchChecklists(), store.runs.watchLastDone(),
+    ) { rotations, entries, lists, last -> rotationStates(rotations, entries, lists, last) }.flowOn(Dispatchers.Default).shared()
+
     fun itemHistory(itemId: String): Flow<HistoryState?> = day.filterNotNull().flatMapLatest { day ->
-        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchItem(itemId)) { lists, items, rows ->
+        combine(store.lists.watchChecklists(), store.lists.watchItems(), store.history.watchItem(itemId), store.runs.watchStep(itemId)) { lists, items, rows, steps ->
             val item = items.find { it.id == itemId }
             val list = lists.find { it.id == item?.checklistId }
-            if (item == null || list == null) null else HistoryState(item, list, day, rows.associateBy { it.dueDate })
+            if (item == null || list == null) null
+            else HistoryState(item, list, day, (if (list.kind == ChecklistKind.PROCEDURE) steps.map { it.asOccurrence(day.engine) } else rows).associateBy { it.dueDate })
         }
     }.flowOn(Dispatchers.Default)
 
@@ -177,6 +202,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val COLLAPSED_WEEK = "collapsed_week"
     }
 }
+
+val Checklist.isProcedure get() = kind == ChecklistKind.PROCEDURE
 
 /** Items of a new kind of list follow the routine, if it is one. */
 val Checklist.isRoutine get() = kind == ChecklistKind.ROUTINE

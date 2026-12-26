@@ -108,7 +108,8 @@ private fun Preview(text: String, onChange: (String) -> Unit, listId: String, mo
     // It can still be tapped while it fades out.
     var added by remember { mutableStateOf<AddPlan?>(null) }
 
-    val has = Existing(lists, sections, items)
+    val rotations = model.rotations.collectAsStateWithLifecycle().value ?: return
+    val has = Existing(lists, sections, items, rotations.map { it.rotation })
     fun plan(lines: List<String>, replaces: Map<Int, String>) = AddPlan.of(lines, has, target, newName, state.today, state.engine, replaces, ListColour::next)
     val lines = remember(text) { TextFormat.lines(text) }
     val latest = remember(lines, replaces, target, lists, sections, items, state.today) { plan(lines, replaces) }
@@ -165,7 +166,7 @@ private fun Preview(text: String, onChange: (String) -> Unit, listId: String, mo
                     Text(stringResource(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (plan.hasLoose) Choice(
                         R.string.add_to, lists.find { it.id == target }?.name ?: newName,
-                        lists.filter { it.kind != ChecklistKind.PROCEDURE }.map { it.id to it.name } + (null to newName),
+                        lists.map { it.id to it.name } + (null to newName),
                     ) { target = it }
                 }
             }
@@ -219,6 +220,7 @@ private fun PlannedItem.changes(old: Item, list: PlannedList): List<String> {
         if (item.isKey != old.isKey) stringResource(R.string.key_item_title) else null,
         if (item.keepUntilDone != old.keepUntilDone) stringResource(R.string.keep_title) else null,
         if (item.tags != old.tags) item.tagList.joinToString(" ") { "#$it" } else null,
+        if (opens != null && (item.opensProcedureId != old.opensProcedureId || item.opensRotationId != old.opensRotationId)) stringResource(R.string.opens_name, opens) else null,
         if (item.sectionId != old.sectionId) list.sections.find { it.section?.id == item.sectionId }?.section?.let { stringResource(R.string.moves_to, it.name) } else null,
         if (item.note == old.note) null else if (item.note.isEmpty()) stringResource(R.string.note_removed) else stringResource(R.string.note_line, item.note),
     )
@@ -226,7 +228,7 @@ private fun PlannedItem.changes(old: Item, list: PlannedList): List<String> {
 
 @Composable
 private fun PlannedItem.whole(list: Checklist): String { val inRoutine = list.isRoutine; return listOfNotNull(
-    item.schedule.inWords(inRoutine), item.tagList.joinToString(" ") { "#$it" }.ifEmpty { null },
+    if (list.isProcedure) stringResource(R.string.a_step) else item.schedule.inWords(inRoutine), opens?.let { stringResource(R.string.opens_name, it) }, item.tagList.joinToString(" ") { "#$it" }.ifEmpty { null },
     if (item.keepUntilDone && item.schedule.pattern(inRoutine).repeat != Repeat.ONCE) stringResource(R.string.keep_title) else null,
     if (item.reminder.isSet) stringResource(R.string.reminder_line, item.reminder.inWords(item.timeIn(list) != null)) else null,
 ).joinToString(" · ") }
@@ -311,4 +313,6 @@ private fun Line.Bad.inWords(): String = when (problem) {
     Problem.NEEDS_TIME -> stringResource(R.string.bad_needs_time)
     Problem.NOTE_ALONE -> stringResource(R.string.bad_note_alone)
     Problem.ROUTINE_NEEDS_DAYS -> stringResource(R.string.bad_routine_days)
+    Problem.STEP_HAS_NO_DAYS -> stringResource(R.string.bad_step_days)
+    Problem.NO_SUCH_PROCEDURE -> stringResource(R.string.bad_no_procedure, word)
 }

@@ -44,6 +44,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.byturns.app.R
+import io.github.byturns.app.data.Rotation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -154,7 +155,9 @@ fun AppUi(model: AppViewModel) {
                 val id = place.substringAfter('/', "")
                 when (place.substringBefore('/')) {
                     Navigator.TODAY, Navigator.WEEK, Navigator.LISTS -> Tabs(place, model, nav, undo)
-                    "list" -> ChecklistScreen(id, model, nav, undo)
+                    "list" -> ChecklistScreen(id, null, model, nav, undo)
+                    "run" -> ChecklistScreen(id.substringBefore('/'), id.substringAfter('/'), model, nav, undo)
+                    "rotation" -> RotationScreen(id, model, nav, undo)
                     "editList" -> EditChecklistScreen(id, model, nav, undo)
                     "editItem" -> EditItemScreen(id, null, model, nav, undo)
                     "history" -> HistoryScreen(id, model, nav)
@@ -191,6 +194,7 @@ private fun collapseAll(model: AppViewModel, setting: String, shown: Set<String>
 private fun Tabs(place: String, model: AppViewModel, nav: Navigator, undo: UndoBar) {
     val lists by model.checklists.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
+    var addingRotation by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Scaffold(
         topBar = { 
@@ -226,8 +230,14 @@ private fun Tabs(place: String, model: AppViewModel, nav: Navigator, undo: UndoB
         }
     }
     if (adding) ModalBottomSheet({ adding = false }) {
-        if (!lists.isNullOrEmpty()) SheetRow(R.string.new_item) { adding = false; nav.open("newItem") }
+        if (lists.orEmpty().any { !it.isProcedure }) SheetRow(R.string.new_item) { adding = false; nav.open("newItem") }
         SheetRow(R.string.paste_list) { adding = false; nav.open("addText/") }
         SheetRow(R.string.new_checklist) { adding = false; nav.open("editList") }
+        if (lists.orEmpty().any { it.isProcedure }) SheetRow(R.string.new_rotation) { adding = false; addingRotation = true }
+    }
+    if (addingRotation) RotationName("", { addingRotation = false }) { name ->
+        addingRotation = false
+        val rotation = Rotation(name = name, state = unsaved)
+        model.launch { model.store.saveRotation(rotation, emptyList()); nav.open("rotation/${rotation.id}") }
     }
 }

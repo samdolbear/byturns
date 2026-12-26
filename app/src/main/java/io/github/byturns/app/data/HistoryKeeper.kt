@@ -14,6 +14,7 @@ import java.time.ZonedDateTime
 class HistoryKeeper(private val db: ByturnsDatabase) {
     private val lists = db.checklists()
     private val history = db.occurrences()
+    private val runs = RunKeeper(db)
 
     /** Call when the app opens, when a day ends, and after a list, rule or pause changes. */
     suspend fun bringUpToDate(now: ZonedDateTime) = db.withTransaction {
@@ -29,20 +30,35 @@ class HistoryKeeper(private val db: ByturnsDatabase) {
             engine.bringUpToDate(
                 item, checklists.getValue(item.checklistId), pauses,
                 ItemHistory(unsettled[item.id].orEmpty(), latest[item.id], early[item.id].orEmpty().toSet()),
-                now.toLocalDateTime(), now.toInstant(), item.opensRotationId?.let(turns::get),
+                now.toLocalDateTime(), now.toInstant(), procedure(item, turns).takeIf { it in checklists },
             )
         }
         history.save(changed)
+        changed.filter { it.outcome == Outcome.NOT_DONE }.forEach { runs.follow(it, Outcome.OPEN, now, byHand = false) }
+        runs.closeOld(engine.dayOf(now.toLocalDateTime()), now)
     }
 
-    /** Ticks, skips, unticks or corrects one occurrence, and moves its rotation on or back. */
+    private fun procedure(item: Item, turns: Map<String, String?>) = item.opensProcedureId ?: item.opensRotationId?.let(turns::get)
+
+    /** Ticks, skips, unticks or corrects one occurrence and its steps, and moves its rotation on or back. */
     suspend fun mark(occurrenceId: String, outcome: Outcome, now: ZonedDateTime) {
         db.withTransaction {
             val before = requireNotNull(history.byId(occurrenceId)) { "No occurrence $occurrenceId" }
             val item = requireNotNull(lists.item(before.itemId))
             val after = engine().mark(before, item, outcome, now.toLocalDateTime(), now.toInstant())
             save(after, before.outcome, item, now)
+            runs.follow(after, before.outcome, now)
         }
+    }
+
+    /** Saves what became of some steps of a procedure. When that finishes it, or opens it again, so is the item that opened it. */
+    suspend fun markSteps(run: Run, outcomes: Map<String, Outcome>, now: ZonedDateTime) = db.withTransaction {
+        val before = run.occurrenceId?.let { requireNotNull(history.byId(it)) { "No occurrence $it" } }
+        val item = before?.let { requireNotNull(lists.item(it.itemId)) }
+        val engine = engine()
+        val timeIsUp = if (before != null) now.toLocalDateTime() >= before.periodEnd && !item!!.keepUntilDone else engine.dayOf(now.toLocalDateTime()) > run.day
+        val whole = runs.mark(run, outcomes, timeIsUp, now)
+        if (before != null && before.outcome != whole.outcome) save(engine.mark(before, item!!, whole.outcome, now.toLocalDateTime(), now.toInstant()), before.outcome, item, now)
     }
 
     /** Ticks an item before its day. If its day has come after all, this is an ordinary tick. */
@@ -52,9 +68,10 @@ class HistoryKeeper(private val db: ByturnsDatabase) {
             if (history.byId(id) != null) return@withTransaction mark(id, Outcome.DONE, now)
             val item = requireNotNull(lists.item(itemId))
             val checklist = requireNotNull(lists.checklist(item.checklistId))
-            val turn = item.opensRotationId?.let { lists.rotation(it) }?.let { RotationQueue.current(lists.allEntries(it.id), it.currentEntryId)?.procedureId }
+            val turn = item.opensProcedureId ?: item.opensRotationId?.let { lists.rotation(it) }?.let { RotationQueue.current(lists.allEntries(it.id), it.currentEntryId)?.procedureId }
             val row = engine().doneEarly(item, checklist, due, now.toLocalDateTime(), now.toInstant(), turn) ?: return@withTransaction
             save(row, Outcome.OPEN, item, now)
+            runs.follow(row, Outcome.OPEN, now)
         }
     }
 

@@ -2,6 +2,7 @@ package io.github.byturns.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.byturns.app.R
@@ -33,7 +34,7 @@ fun aboutDue(row: ItemRow, list: Checklist, day: LocalDate, details: Boolean): A
     val status = status(row, day)
     if (details) return everything(row, list, status)
     val time = (row.occurrence?.dueTime ?: schedule.time)?.takeUnless { list.isRoutine && it == list.schedule.time }
-    val note = row.item.prompt
+    val note = listOfNotNull(row.stepsInWords(), row.item.prompt).joinToString(" · ").ifEmpty { null }
     return About.line(status ?: if (schedule.anyDay && note == null) schedule.inWords(false) else time?.let { clock(it) }, note)
 }
 
@@ -53,7 +54,7 @@ fun aboutInList(row: ItemRow, list: Checklist, today: LocalDate, details: Boolea
     }
     return About.line(
         when {
-            row.overdue || row.occurrence?.outcome == Outcome.SKIPPED -> status(row, today)
+            row.overdue || row.isSkipped || row.isNotDone -> status(row, today)
             row.occurrence == null -> when {
                 once -> schedule.inWords(false)
                 row.nextDue == null -> stringResource(R.string.not_scheduled)
@@ -63,8 +64,24 @@ fun aboutInList(row: ItemRow, list: Checklist, today: LocalDate, details: Boolea
             follows -> schedule.time?.let { clock(it) }
             else -> schedule.inWords(list.isRoutine)
         },
-        null,
+        row.stepsInWords(),
     )
+}
+
+/** "Clean the kitchen · 3 of 8 steps", for an item that opens a procedure. The name is only for a rotation, where it changes. */
+@Composable
+fun ItemRow.stepsInWords(): String? {
+    if (procedure == null) return null
+    val count = if (answered > 0) pluralStringResource(R.plurals.steps_answered, steps, answered, steps) else pluralStringResource(R.plurals.step_count, steps, steps)
+    return listOfNotNull(procedure.name.takeIf { item.opensRotationId != null }, count).joinToString(" · ")
+}
+
+/** Under a step in a procedure: what became of it, and the start of its note. */
+@Composable
+fun aboutStep(row: ItemRow, details: Boolean): About {
+    val status = row.occurrence?.outcome?.takeIf { it == Outcome.SKIPPED || it == Outcome.NOT_DONE }?.let { stringResource(it.label()) }
+    val note = row.item.note.trim().ifEmpty { null }
+    return if (details) About(listOfNotNull(status?.let { AboutLine(it) }, note?.let { AboutLine(text = it) }), wholeNote = true) else About.line(status, row.item.prompt)
 }
 
 /** The same lines in the same order on every screen. */
@@ -72,6 +89,7 @@ fun aboutInList(row: ItemRow, list: Checklist, today: LocalDate, details: Boolea
 private fun everything(row: ItemRow, list: Checklist, status: String?) = About(
     listOfNotNull(
         status?.let { AboutLine(status = it) },
+        row.stepsInWords()?.let { AboutLine(text = it) },
         row.item.note.trim().takeIf { it.isNotEmpty() }?.let { AboutLine(text = it) },
         AboutLine(text = row.item.schedule.inWords(list.isRoutine)),
         if (row.item.reminder.isSet) AboutLine(text = stringResource(R.string.reminder_line, row.item.reminder.inWords(row.item.timeIn(list) != null))) else null,
@@ -84,7 +102,7 @@ private fun status(row: ItemRow, day: LocalDate): String? {
     val occurrence = row.occurrence ?: return null
     return when {
         row.overdue -> stringResource(R.string.overdue_since, shortDate(occurrence.dueDate))
-        occurrence.outcome == Outcome.SKIPPED -> stringResource(R.string.outcome_skipped)
+        row.isSkipped || row.isNotDone -> stringResource(occurrence.outcome.label())
         occurrence.doneAt != null && occurrence.doneAt.toLocalDate() < occurrence.dueDate -> stringResource(R.string.done_on, shortDate(occurrence.doneAt.toLocalDate()))
         occurrence.dueDate < day && !row.item.schedule.anyDay -> stringResource(R.string.due_since, shortDate(occurrence.dueDate))
         else -> null

@@ -42,16 +42,23 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 fun ListsScreen(model: AppViewModel, nav: Navigator, modifier: Modifier) {
     val lists = model.checklists.collectAsStateWithLifecycle().value ?: return
     val items = model.items.collectAsStateWithLifecycle().value ?: return
+    val rotations = model.rotations.collectAsStateWithLifecycle().value ?: return
     val counts = remember(items) { items.groupingBy { it.checklistId }.eachCount() }
     if (lists.isEmpty()) return EmptyScreen(R.string.lists_empty, R.string.new_checklist, modifier, R.string.paste_list to { nav.open("addText/") }) { nav.open("editList") }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = listPadding) {
-        items(lists, { it.id }) { list ->
+        fun rows(lists: List<Checklist>) = items(lists, { it.id }) { list ->
             val count = counts[list.id] ?: 0
             ListLine(list, Modifier.clickable { nav.open("list/${list.id}") }) {
-                Text(pluralStringResource(R.plurals.item_count, count, count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(pluralStringResource(if (list.isProcedure) R.plurals.step_count else R.plurals.item_count, count, count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        val (procedures, others) = lists.partition { it.isProcedure }
+        rows(others)
+        if (procedures.isNotEmpty()) sectionHeading("procedures", R.string.procedures)
+        rows(procedures)
+        if (rotations.isNotEmpty()) sectionHeading("rotations", R.string.rotations)
+        items(rotations, { it.rotation.id }) { RotationLine(it, Modifier.clickable { nav.open("rotation/${it.rotation.id}") }) }
     }
 }
 

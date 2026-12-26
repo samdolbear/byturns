@@ -3,6 +3,7 @@ package io.github.byturns.app.data
 import androidx.room.withTransaction
 import io.github.byturns.app.backup.Backup
 import io.github.byturns.app.backup.BackupFile
+import io.github.byturns.app.schedule.RotationQueue
 import java.time.LocalDate
 import java.time.ZonedDateTime
 
@@ -10,6 +11,7 @@ import java.time.ZonedDateTime
 class Store(private val db: ByturnsDatabase, private val clock: () -> ZonedDateTime = ZonedDateTime::now) {
     val lists = db.checklists()
     val history = db.occurrences()
+    val runs = db.runs()
     val keeper = HistoryKeeper(db)
     private val changes = UndoHistory()
     val undoState get() = changes.state
@@ -29,6 +31,12 @@ class Store(private val db: ByturnsDatabase, private val clock: () -> ZonedDateT
 
     /** Ticks an item before the day it is due. */
     suspend fun markEarly(itemId: String, due: LocalDate) = change(Occurrence.idFor(itemId, due)) { now, _ -> keeper.markEarly(itemId, due, now) }
+
+    /** Saves what became of some steps, by item ID. [Outcome.OPEN] takes an answer back. */
+    suspend fun markSteps(run: Run, outcomes: Map<String, Outcome>) = change(run.id) { now, _ -> keeper.markSteps(run, outcomes, now) }
+
+    /** Starts a procedure that isn't due, such as for a second time in a day. */
+    suspend fun start(run: Run) = change(run.id) { now, _ -> runs.save(listOf(run.copy(state = RowState(now.toInstant())))) }
 
     suspend fun undo() { changes.undo()?.let { putBack(it.before, instead = it.after) } }
     suspend fun redo() { changes.redo()?.let { putBack(it.after, instead = it.before) } }
@@ -104,7 +112,50 @@ class Store(private val db: ByturnsDatabase, private val clock: () -> ZonedDateT
     }
 
     suspend fun deleteItem(id: String) = change { now, _ -> lists.deleteItem(id, now.toInstant()) }
-    suspend fun deleteChecklist(id: String) = change { now, _ -> lists.deleteChecklist(id, now.toInstant()) }
+
+    /** A procedure is taken out of its rotations too, and the items that open it stay as ordinary items. */
+    suspend fun deleteChecklist(id: String) = change { now, _ ->
+        val state = RowState(now.toInstant())
+        lists.saveItems(lists.items().filter { it.opensProcedureId == id }.map { it.copy(opensProcedureId = null, state = state) })
+        for (rotation in lists.rotations()) {
+            val its = lists.allEntries(rotation.id).filter { it.state.deletedAt == null }.map { it.procedureId }
+            if (id in its) setTurns(rotation, its - id, state)
+        }
+        lists.deleteChecklist(id, now.toInstant())
+    }
+
+    /** @param procedures who takes turns, in order. Whoever's turn it is keeps it. If they are taken out, the next one has it. */
+    suspend fun saveRotation(rotation: Rotation, procedures: List<String>) = change { now, _ -> setTurns(rotation, procedures, RowState(now.toInstant())) }
+
+    private suspend fun setTurns(rotation: Rotation, procedures: List<String>, state: RowState) {
+        val old = lists.rotation(rotation.id)
+        val there = lists.allEntries(rotation.id)
+        val live = there.filter { it.state.deletedAt == null }.associateBy { it.procedureId }
+        val gone = live.values.filter { it.procedureId !in procedures }.map { it.copy(state = state.copy(deletedAt = state.changedAt)) }
+        // Worked out while everyone still has their old place.
+        val turn = RotationQueue.current(there.map { entry -> gone.find { it.id == entry.id } ?: entry }, old?.currentEntryId)
+        val entries = procedures.distinct().mapIndexed { i, id -> live[id]?.copy(position = i) ?: RotationEntry(rotationId = rotation.id, procedureId = id, position = i, state = state) }
+        val saved = rotation.copy(currentEntryId = (entries.find { it.id == turn?.id } ?: entries.firstOrNull())?.id, state = old?.state ?: state)
+        if (saved != old) lists.save(saved.copy(state = state))
+        lists.saveEntries(gone + entries.filter { it != live[it.procedureId] }.map { it.copy(state = state) })
+    }
+
+    /** The items that open it stay as ordinary items. */
+    suspend fun deleteRotation(rotation: Rotation) = change { now, _ ->
+        val state = RowState(now.toInstant())
+        lists.saveItems(lists.items().filter { it.opensRotationId == rotation.id }.map { it.copy(opensRotationId = null, state = state) })
+        lists.save(rotation.copy(state = state.copy(deletedAt = state.changedAt)))
+    }
+
+    /** Skips the item that is due, if there is one, so that the skipped turn is in the history. */
+    suspend fun skipTurn(rotationId: String) = change { now, today ->
+        val items = lists.items().filter { it.opensRotationId == rotationId }.map { it.id }
+        val due = history.unsettled().find { it.itemId in items && it.outcome == Outcome.OPEN && it.dueDate <= today }
+        if (due != null) return@change keeper.mark(due.id, Outcome.SKIPPED, now)
+        val rotation = lists.rotation(rotationId) ?: return@change
+        val next = RotationQueue.skip(lists.allEntries(rotationId), rotation.currentEntryId)
+        if (next?.id != rotation.currentEntryId) lists.save(rotation.copy(currentEntryId = next?.id, state = RowState(now.toInstant())))
+    }
 
     suspend fun saveSetting(name: String, value: String) = lists.save(Setting(name, value, RowState(now().toInstant())))
 
@@ -119,19 +170,24 @@ class Store(private val db: ByturnsDatabase, private val clock: () -> ZonedDateT
             val before = snapshot(listOfNotNull(marking))
             block(now, keeper.engine().dayOf(now.toLocalDateTime()))
             keeper.bringUpToDate(now)
-            val after = snapshot(before.occurrences.keys + listOfNotNull(marking))
+            val after = snapshot(before.occurrences.keys + before.runs.keys + listOfNotNull(marking))
             Change(before.minus(after), after.minus(before))
         }
         if (change.before != change.after) changes.add(change)
     }
 
     /** @param alsoIds history rows to include even if they are settled. The open ones always are. */
-    private suspend fun snapshot(alsoIds: Collection<String>) = Snapshot(
-        lists.everyChecklist().associateBy { it.id }, lists.everySection().associateBy { it.id },
-        lists.everyItem().associateBy { it.id }, lists.everyRotation().associateBy { it.id },
+    private suspend fun snapshot(alsoIds: Collection<String>): Snapshot {
         // Older phones allow at most 999 values in one query.
-        (alsoIds.chunked(500).flatMap { history.byIds(it) } + history.unsettled()).associateBy { it.id },
-    )
+        suspend fun <T> inParts(ids: Collection<String>, read: suspend (List<String>) -> List<T>) = ids.chunked(500).flatMap { read(it) }
+        val occurrences = (inParts(alsoIds, history::byIds) + history.unsettled()).associateBy { it.id }
+        val someRuns = (inParts((alsoIds + occurrences.keys).toSet(), runs::byIds) + runs.unfinished()).associateBy { it.id }
+        return Snapshot(
+            lists.everyChecklist().associateBy { it.id }, lists.everySection().associateBy { it.id },
+            lists.everyItem().associateBy { it.id }, lists.everyRotation().associateBy { it.id },
+            occurrences, lists.everyEntry().associateBy { it.id }, someRuns, inParts(someRuns.keys, runs::stepsOf).associateBy { it.id },
+        )
+    }
 
     /** Puts rows back as they were. A row that didn't exist then gets a deletion marker. Each is dated now, as it is a new edit. */
     private suspend fun putBack(rows: Snapshot, instead: Snapshot) = db.withTransaction {
@@ -144,8 +200,11 @@ class Store(private val db: ByturnsDatabase, private val clock: () -> ZonedDateT
         lists.saveChecklists(all(rows.checklists, instead.checklists, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
         lists.saveSections(all(rows.sections, instead.sections, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
         lists.saveRotations(all(rows.rotations, instead.rotations, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
+        lists.saveEntries(all(rows.entries, instead.entries, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
         lists.saveItems(all(rows.items, instead.items, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
         history.save(all(rows.occurrences, instead.occurrences, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
+        runs.save(all(rows.runs, instead.runs, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
+        runs.saveSteps(all(rows.steps, instead.steps, { it.copy(state = it.state.dated()) }, { it.copy(state = gone) }))
         keeper.bringUpToDate(now)
     }
 

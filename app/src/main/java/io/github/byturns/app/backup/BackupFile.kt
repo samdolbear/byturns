@@ -37,7 +37,10 @@ class Backup(val savedAt: Instant, val tables: Map<String, List<Map<String, Any?
  */
 object BackupFile {
     /** The order to fill them in: a row's parents come first. */
-    private val TABLES = listOf("checklists", "sections", "rotations", "rotation_entries", "items", "occurrences", "pauses", "settings")
+    private val TABLES = listOf("checklists", "sections", "rotations", "rotation_entries", "items", "occurrences", "runs", "run_steps", "pauses", "settings")
+
+    /** Tables that older backups don't have, with the version that brought them. */
+    private val ADDED = mapOf("runs" to 4L, "run_steps" to 4L)
     private const val APP = "byturns"
     private const val FORMAT = 1L
 
@@ -81,7 +84,7 @@ object BackupFile {
                 else -> json.skipValue()
             }
             json.endObject()
-            if (app != APP || savedAt == null || tables == null || !tables.keys.containsAll(TABLES)) throw BadBackupException(BadBackup.NOT_A_BACKUP)
+            if (app != APP || savedAt == null || tables == null || !tables.keys.containsAll(TABLES.filter { schema >= (ADDED[it] ?: 0) })) throw BadBackupException(BadBackup.NOT_A_BACKUP)
             return Backup(savedAt, tables)
         } catch (e: IOException) { // Not JSON, or cut short.
             throw BadBackupException(BadBackup.NOT_A_BACKUP, e)
@@ -98,7 +101,7 @@ object BackupFile {
     suspend fun restore(db: ByturnsDatabase, backup: Backup) = db.withTransaction {
         val sql = db.openHelper.writableDatabase
         for (table in TABLES.reversed()) sql.execSQL("DELETE FROM $table")
-        for (table in TABLES) for (row in backup.tables.getValue(table)) {
+        for (table in TABLES) for (row in backup.tables[table].orEmpty()) {
             val values = ContentValues()
             for ((column, value) in row) when (value) {
                 null -> values.putNull(column)

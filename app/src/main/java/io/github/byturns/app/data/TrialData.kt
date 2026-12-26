@@ -24,6 +24,12 @@ object TrialData {
         for ((text, rule) in listOf("Water the plants" to "FREQ=DAILY;INTERVAL=3", "Bins out" to "FREQ=WEEKLY;BYDAY=TU", "Clean the fridge" to "FREQ=MONTHLY;BYDAY=1SA")) {
             store.saveItem(Item(checklistId = chores.id, text = text, position = 0, schedule = Schedule(rule, start), state = unsaved))
         }
+        val rooms = listOf("Kitchen" to listOf("Clear the worktops", "Wipe the hob", "Mop"), "Bathroom" to listOf("Scrub the bath", "Clean the mirror")).map { (name, steps) -> procedure(store, name, steps) }
+        val stretching = procedure(store, "Stretching", listOf("Calves", "Hips", "Shoulders", "Wrists"))
+        val rotation = Rotation(name = "Rooms", state = unsaved)
+        store.saveRotation(rotation, rooms)
+        store.saveItem(Item(checklistId = chores.id, text = "Clean a room", position = 0, schedule = Schedule("FREQ=DAILY", start), opensRotationId = rotation.id, state = unsaved))
+        store.saveItem(Item(checklistId = chores.id, text = "Do the stretches", note = "Warm up first", position = 0, schedule = Schedule("FREQ=DAILY", start), opensProcedureId = stretching, state = unsaved))
         val big = Checklist(name = "Big list", kind = ChecklistKind.RECURRING, colour = "blue", position = 2, state = unsaved)
         store.saveChecklist(big)
         val sections = (1..20).map { Section(checklistId = big.id, name = "Part $it", position = it, state = unsaved) }
@@ -33,5 +39,12 @@ object TrialData {
                 note = if (it % 5 == 0) "A note" else "", schedule = Schedule("FREQ=DAILY", start), state = unsaved)
         })
         store.bringUpToDate()
+    }
+
+    private suspend fun procedure(store: Store, name: String, steps: List<String>): String {
+        val list = Checklist(name = name, kind = ChecklistKind.PROCEDURE, colour = "mauve", position = 0, state = unsaved)
+        store.saveChecklist(list)
+        for (step in steps) store.saveItem(Item(checklistId = list.id, text = step, position = 0, state = unsaved))
+        return list.id
     }
 }

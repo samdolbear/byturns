@@ -101,13 +101,15 @@ class Reminders(private val context: Context, private val store: Store) {
         notifications.notify(tag, ID, notification.build())
     }
 
-    /** A reminder goes once its item is ticked, skipped or deleted in the app. */
+    /** A reminder goes once its item is ticked, skipped, marked not done or deleted in the app. */
     private suspend fun takeAwayDone(items: Set<String>) {
         for (shown in notifications.activeNotifications) {
             val tag = shown.tag?.takeIf { shown.id == ID } ?: continue
             val item = tag.substringBefore('/')
-            val outcome = store.history.byId(Occurrence.idFor(item, LocalDate.parse(tag.substringAfter('/'))))?.outcome
-            if (item !in items || outcome in setOf(Outcome.DONE, Outcome.SKIPPED, Outcome.PAUSED)) notifications.cancel(tag, ID)
+            val row = store.history.byId(Occurrence.idFor(item, LocalDate.parse(tag.substringAfter('/'))))
+            // One whose time ran out stays, as it can still be ticked from here. One marked not done by hand has its answer.
+            val answered = row?.outcome == Outcome.NOT_DONE && store.now().toLocalDateTime() < row.periodEnd
+            if (item !in items || answered || row?.outcome in setOf(Outcome.DONE, Outcome.SKIPPED, Outcome.PAUSED)) notifications.cancel(tag, ID)
         }
     }
 

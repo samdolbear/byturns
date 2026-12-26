@@ -75,7 +75,7 @@ fun HistoryScreen(itemId: String, model: AppViewModel, nav: Navigator) {
     Scaffold(topBar = { BackBar(history.item.text, nav::back) { UndoButtons(model) } }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = sideMargin)) {
             Text(
-                history.item.schedule.inWords(history.checklist.isRoutine), Modifier.padding(horizontal = 6.dp),
+                if (history.checklist.isProcedure) stringResource(R.string.step_of, history.checklist.name) else history.item.schedule.inWords(history.checklist.isRoutine), Modifier.padding(horizontal = 6.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             MonthBar(month, history) { shown = it.toString() }
@@ -180,7 +180,7 @@ private fun ChangeDay(row: Occurrence, history: HistoryState, model: AppViewMode
         if (about != null) Text(about, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (choice in history.choices(row)) Row(
             Modifier.fillMaxWidth().selectable(row.outcome == choice, role = Role.RadioButton) {
-                if (row.outcome != choice) model.launch { model.store.mark(row.id, choice) }
+                if (row.outcome != choice) model.changeDay(history, row, choice)
                 onClose()
             }.heightIn(min = 56.dp).padding(horizontal = 24.dp),
             Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
@@ -192,6 +192,12 @@ private fun ChangeDay(row: Occurrence, history: HistoryState, model: AppViewMode
             }
         }
     }
+}
+
+/** A step belongs to the run on that day, so its ID here is the run's. */
+private fun AppViewModel.changeDay(history: HistoryState, row: Occurrence, to: Outcome) = launch {
+    if (!history.checklist.isProcedure) return@launch store.mark(row.id, to)
+    store.runs.run(row.id)?.let { store.markSteps(it, mapOf(row.itemId to to)) }
 }
 
 @StringRes

@@ -21,10 +21,10 @@ data class HistoryState(val item: Item, val checklist: Checklist, val day: Day, 
         return counted.count { it.outcome == Outcome.DONE } to counted.size
     }
 
-    /** What a day can be changed to. "Not done" is only for one whose time is up; until then it is still open. */
+    /** What a day can be changed to. Until its time is up, it can also be left open. */
     fun choices(row: Occurrence): List<Outcome> = when {
         row.dueDate > day.today -> listOf(Outcome.DONE, Outcome.OPEN)
-        day.now < row.periodEnd || item.keepUntilDone -> listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.OPEN)
+        day.now < row.periodEnd || item.keepUntilDone -> listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.NOT_DONE, Outcome.OPEN)
         else -> listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.NOT_DONE)
     }
 

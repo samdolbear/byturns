@@ -10,12 +10,16 @@ data class Snapshot(
     val items: Map<String, Item>,
     val rotations: Map<String, Rotation>,
     val occurrences: Map<String, Occurrence>,
+    val entries: Map<String, RotationEntry>,
+    val runs: Map<String, Run>,
+    val steps: Map<String, RunStep>,
 ) {
     /** Only the rows that are different in [other], or missing from it. */
     fun minus(other: Snapshot) = Snapshot(
         checklists.filter { other.checklists[it.key] != it.value }, sections.filter { other.sections[it.key] != it.value },
         items.filter { other.items[it.key] != it.value }, rotations.filter { other.rotations[it.key] != it.value },
-        occurrences.filter { other.occurrences[it.key] != it.value },
+        occurrences.filter { other.occurrences[it.key] != it.value }, entries.filter { other.entries[it.key] != it.value },
+        runs.filter { other.runs[it.key] != it.value }, steps.filter { other.steps[it.key] != it.value },
     )
 }
 

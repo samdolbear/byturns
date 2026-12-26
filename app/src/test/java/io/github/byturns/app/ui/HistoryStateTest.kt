@@ -75,7 +75,7 @@ class HistoryStateTest {
         store.markEarly("a", december.atDay(25))
         val history = history()
         assertEquals(listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.NOT_DONE), history.choices(row(21)))
-        assertEquals(listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.OPEN), history.choices(row(23)))
+        assertEquals(listOf(Outcome.DONE, Outcome.SKIPPED, Outcome.NOT_DONE, Outcome.OPEN), history.choices(row(23)))
         assertEquals(listOf(Outcome.DONE, Outcome.OPEN), history.choices(row(25)))
     }
 
@@ -102,12 +102,12 @@ class HistoryStateTest {
     @Test fun onlyWhatIsDueAndNotDoneCanBeSkipped() = runTest {
         make("FREQ=WEEKLY;BYDAY=MO,WE")
         val item = history().item
-        assertTrue(ItemRow(item, row(21)).canSkip)
+        assertTrue(ItemRow(item, row(21)).canSetAside)
         store.mark(row(21).id, Outcome.SKIPPED)
-        assertTrue(ItemRow(item, row(21)).canSkip)
+        assertTrue(ItemRow(item, row(21)).canSetAside)
         store.mark(row(21).id, Outcome.DONE)
-        assertFalse(ItemRow(item, row(21)).canSkip)
-        assertFalse(ItemRow(item, null, earlyDue = december.atDay(23)).canSkip)
+        assertFalse(ItemRow(item, row(21)).canSetAside)
+        assertFalse(ItemRow(item, null, earlyDue = december.atDay(23)).canSetAside)
     }
 
     /** Step 29 of the plan: the next time it is due stays as it was. */

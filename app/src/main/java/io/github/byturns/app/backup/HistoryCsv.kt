@@ -4,7 +4,7 @@ import io.github.byturns.app.data.ByturnsDatabase
 import java.io.Writer
 
 /**
- * The history as a table for R or a spreadsheet: one row for each time an item was due.
+ * The history as a table for a spreadsheet: one row for each time an item was due, and for each step of a procedure that was run.
  *
  * It is the same whatever language the phone is in: fixed column names, ISO dates and times, and fixed words for the
  * outcome. Commas and quotes follow RFC 4180. "value" is empty until items can have a score.
@@ -15,12 +15,14 @@ object HistoryCsv {
     fun write(db: ByturnsDatabase, out: Writer) {
         out.line(COLUMNS)
         db.openHelper.readableDatabase.query(
-            "SELECT c.name, s.name, i.text, o.due_date, o.due_time, LOWER(o.outcome), NULL, o.done_at, " +
-                "CASE o.edited_later WHEN 1 THEN 'true' ELSE 'false' END, i.id " +
-                "FROM occurrences o JOIN items i ON i.id = o.item_id JOIN checklists c ON c.id = i.checklist_id " +
+            "SELECT c.name, s.name, i.text, t.day, t.due_time, LOWER(t.outcome), NULL, t.done_at, " +
+                "CASE t.edited_later WHEN 1 THEN 'true' ELSE 'false' END, i.id FROM (" +
+                "SELECT item_id, due_date AS day, due_time, outcome, done_at, edited_later FROM occurrences WHERE deleted_at IS NULL " +
+                "UNION ALL SELECT p.item_id, r.day, NULL, p.outcome, p.done_at, 0 FROM run_steps p JOIN runs r ON r.id = p.run_id WHERE p.deleted_at IS NULL AND r.deleted_at IS NULL" +
+                ") t JOIN items i ON i.id = t.item_id JOIN checklists c ON c.id = i.checklist_id " +
                 "LEFT JOIN sections s ON s.id = i.section_id AND s.deleted_at IS NULL " +
-                "WHERE o.deleted_at IS NULL AND i.deleted_at IS NULL AND c.deleted_at IS NULL " +
-                "ORDER BY o.due_date, c.position, i.position",
+                "WHERE i.deleted_at IS NULL AND c.deleted_at IS NULL " +
+                "ORDER BY t.day, c.position, i.position",
         ).use { rows -> while (rows.moveToNext()) out.line(COLUMNS.indices.map { rows.getString(it).orEmpty() }) }
         out.flush()
     }

@@ -2,6 +2,7 @@ package io.github.byturns.app.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Query
 import androidx.room.Upsert
 import java.time.Instant
@@ -60,6 +61,18 @@ interface ChecklistDao {
     @Query("SELECT * FROM items") suspend fun everyItem(): List<Item>
     @Query("SELECT * FROM rotations") suspend fun everyRotation(): List<Rotation>
     @Upsert suspend fun saveRotations(rotations: List<Rotation>)
+    @Query("SELECT * FROM rotation_entries") suspend fun everyEntry(): List<RotationEntry>
+    @Upsert suspend fun saveEntries(entries: List<RotationEntry>)
+
+    @Query("SELECT id FROM items WHERE deleted_at IS NULL AND checklist_id = :checklistId")
+    suspend fun itemIds(checklistId: String): List<String>
+
+    @Query("SELECT * FROM rotations WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE")
+    fun watchRotations(): Flow<List<Rotation>>
+
+    /** Deleted ones too: a deleted entry's place says who comes after it. */
+    @Query("SELECT * FROM rotation_entries ORDER BY position")
+    fun watchEveryEntry(): Flow<List<RotationEntry>>
 
     /** Leaves out the items of a deleted checklist too. */
     @Query(
@@ -161,6 +174,68 @@ interface OccurrenceDao {
     @Query("SELECT item_id, due_date FROM occurrences WHERE deleted_at IS NULL AND done_at < due_date")
     suspend fun doneEarly(): List<ItemDueDate>
 }
+
+@Dao
+interface RunDao {
+    @Upsert suspend fun save(runs: List<Run>)
+    @Upsert suspend fun saveSteps(steps: List<RunStep>)
+
+    @Query("SELECT * FROM runs WHERE deleted_at IS NULL AND id = :id")
+    suspend fun run(id: String): Run?
+
+    @Query("SELECT * FROM run_steps WHERE deleted_at IS NULL AND run_id = :runId")
+    suspend fun steps(runId: String): List<RunStep>
+
+    @Query("SELECT * FROM runs WHERE deleted_at IS NULL AND outcome = 'OPEN'")
+    suspend fun unfinished(): List<Run>
+
+    /** Deleted ones too. */
+    @Query("SELECT * FROM runs WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<String>): List<Run>
+
+    /** Deleted ones too. */
+    @Query("SELECT * FROM run_steps WHERE run_id IN (:runIds)")
+    suspend fun stepsOf(runIds: List<String>): List<RunStep>
+
+    /** The latest runs of a procedure, newest first. */
+    @Query("SELECT * FROM runs WHERE deleted_at IS NULL AND procedure_id = :procedureId ORDER BY day DESC, changed_at DESC LIMIT 40")
+    fun watchRuns(procedureId: String): Flow<List<Run>>
+
+    @Query(
+        "SELECT * FROM run_steps WHERE deleted_at IS NULL AND run_id IN " +
+            "(SELECT id FROM runs WHERE deleted_at IS NULL AND procedure_id = :procedureId ORDER BY day DESC, changed_at DESC LIMIT 40)",
+    )
+    fun watchSteps(procedureId: String): Flow<List<RunStep>>
+
+    /** The occurrences that open a procedure, newest first. */
+    @Query("SELECT * FROM occurrences WHERE deleted_at IS NULL AND procedure_id = :procedureId ORDER BY due_date DESC LIMIT 40")
+    fun watchOccurrences(procedureId: String): Flow<List<Occurrence>>
+
+    /** How many steps have an answer in each run still open. */
+    @Query(
+        "SELECT s.run_id, COUNT(*) AS answered FROM run_steps s JOIN runs r ON r.id = s.run_id JOIN items i ON i.id = s.item_id " +
+            "WHERE r.outcome = 'OPEN' AND s.outcome != 'OPEN' AND r.deleted_at IS NULL AND s.deleted_at IS NULL AND i.deleted_at IS NULL GROUP BY s.run_id",
+    )
+    fun watchProgress(): Flow<List<RunProgress>>
+
+    /** Every time a step came up. */
+    @Query(
+        "SELECT s.*, r.day, o.period_end FROM run_steps s JOIN runs r ON r.id = s.run_id LEFT JOIN occurrences o ON o.id = r.occurrence_id " +
+            "WHERE s.item_id = :itemId AND s.deleted_at IS NULL AND r.deleted_at IS NULL ORDER BY r.day, r.changed_at",
+    )
+    fun watchStep(itemId: String): Flow<List<StepTime>>
+
+    /** The last day each procedure was done. */
+    @Query("SELECT procedure_id, MAX(day) AS day FROM runs WHERE deleted_at IS NULL AND outcome = 'DONE' GROUP BY procedure_id")
+    fun watchLastDone(): Flow<List<LastDone>>
+}
+
+data class RunProgress(@ColumnInfo(name = "run_id") val runId: String, val answered: Int)
+
+data class LastDone(@ColumnInfo(name = "procedure_id") val procedureId: String, val day: LocalDate)
+
+/** @property periodEnd null for a run that was opened from Lists: it ends with its day. */
+data class StepTime(@Embedded val step: RunStep, val day: LocalDate, @ColumnInfo(name = "period_end") val periodEnd: LocalDateTime?)
 
 data class ItemDueDate(
     @ColumnInfo(name = "item_id") val itemId: String,
